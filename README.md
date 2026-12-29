@@ -8,7 +8,7 @@ An 11 KB Windows notepad written in pure x64 assembly. No C runtime, no framewor
 
 ## 초미니멀
 
-- **11,264바이트** — 실행 파일 하나가 전부. 설치도, 설정 파일도 없습니다.
+- **11,776바이트** — 실행 파일 하나가 전부. 설치도, 설정 파일도 없습니다.
 - **100% 어셈블리** — 프로그램 코드는 [`tiny_pad.S`](tiny_pad.S) 한 파일. 메뉴와 문구만 리소스 파일에 있습니다.
 - **런타임 0** — C 표준 라이브러리조차 없이 Win32 API를 직접 호출합니다.
 
@@ -16,7 +16,7 @@ An 11 KB Windows notepad written in pure x64 assembly. No C runtime, no framewor
 
 - 새로 만들기, 열기, 저장, 다른 이름으로 저장
 - 실행 취소, 잘라내기, 복사, 붙여넣기, 모두 선택
-- 줄 번호, 현재 줄·열, 전체 줄 수 표시
+- 줄 번호(`Ctrl+L`로 켜고 끄기), 현재 줄·열, 전체 줄 수 표시
 - `Ctrl`+스크롤 또는 `Ctrl` `+` / `-` / `0`으로 글자 크기 조절, 글꼴 선택
 - 저장하지 않고 닫으면 확인
 - UTF-8, UTF-16 LE(BOM), 시스템 코드페이지(한국어 윈도우는 CP949) 파일 열기

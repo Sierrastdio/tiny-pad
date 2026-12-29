@@ -49,7 +49,12 @@ def pick(i,path):
     u.SendMessageW(f[0],0xC,0,C.c_wchar_p(path)); u.PostMessageW(d,0x111,1,0)
 def press(i): d=dlg(); u.PostMessageW(d,0x111,i,0); gone()
 
-b=C.create_unicode_buffer(99); u.GetMenuStringW(u.GetMenu(h),103,b,99,0); ok("메뉴 한글",b.value=="저장(&S)\tCtrl+S",repr(b.value))
+b=C.create_unicode_buffer(99); u.GetMenuStringW(u.GetMenu(h),103,b,99,0); sig(u.GetMenuState,W.UINT,W.HMENU,W.UINT,W.UINT); sig(u.GetWindowRect,W.BOOL,H,C.POINTER(W.RECT)); sig(u.ScreenToClient,W.BOOL,H,C.POINTER(W.POINT))
+def num():
+    r=W.RECT(); u.GetWindowRect(e,C.byref(r)); q=W.POINT(r.left,r.top); u.ScreenToClient(h,C.byref(q)); return q.x>0, bool(u.GetMenuState(u.GetMenu(h),111,0)&8)
+def toggle(): u.SendMessageW(h,0x111,111,None); return num()
+ok("줄 번호 켜기/끄기 (칸, 메뉴 체크)",(num(),toggle(),toggle())==((True,True),(False,False),(True,True)))
+ok("메뉴 한글",b.value=="저장(&S)\tCtrl+S",repr(b.value))
 with tempfile.TemporaryDirectory() as t:
     t=os.path.realpath(t).replace("/","\\"); f=lambda n:t+"\\"+n
     rd=lambda n:open(f(n),"rb").read()

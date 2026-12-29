@@ -68,6 +68,7 @@ lf:                                     // LOGFONTW (92바이트)
 baseH:   .long FONT_PX                  // Ctrl+0으로 돌아갈 크기
 gDigits: .long 3                        // 줄 번호 자릿수
 gDirty:  .long 1
+gShowNum: .long 8                       // 줄 번호 표시: MF_CHECKED(8) 또는 0
 
 .bss
 .balign 16
@@ -229,6 +230,8 @@ WndProc:
     je   .Lzoomout
     cmp  eax, 110
     je   .Lzoomreset
+    cmp  eax, 111
+    je   .Ltogglenum
     cmp  eax, 0x300                     // 편집 메뉴 ID = WM_CUT/COPY/PASTE/UNDO 메시지 번호
     jb   .Lzero
     cmp  eax, 0x304
@@ -237,6 +240,16 @@ WndProc:
     xor  r8d, r8d
     xor  r9d, r9d
     jmp  .Ltoedit
+.Ltogglenum:
+    xor  dword ptr gShowNum[rip], 8
+    mov  rcx, hMain[rip]
+    call GetMenu
+    mov  rcx, rax
+    mov  edx, 111
+    mov  r8d, gShowNum[rip]
+    call CheckMenuItem
+    call Layout
+    jmp  .Lzero
 .Lzoomin:
     mov  ecx, 1
     call Zoom
@@ -900,6 +913,9 @@ Layout:
     mov  edx, gTextSize[rip]
     imul edx, gDigits[rip]
     add  edx, 12
+    xor  eax, eax
+    cmp  gShowNum[rip], eax
+    cmove edx, eax                      // 꺼져 있으면 너비 0
     mov  gGutter[rip], edx
     mov  rcx, hEdit[rip]
     xor  r8d, r8d
@@ -1019,6 +1035,8 @@ PaintMain:
     mov  rcx, [rbp - 56]
     mov  edx, 2                         // TA_RIGHT
     call SetTextAlign
+    cmp  dword ptr gShowNum[rip], 0
+    je   .Lpt_status
 
     mov  ecx, EM_GETHANDLE
     xor  edx, edx
