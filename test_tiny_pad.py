@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as t:
     rd=lambda n:open(f(n),"rb").read()
     def wr(n,d): open(f(n),"wb").write(d)
     type_("한글 저장\rabc")
-    pick(103,f("새 문서")); gone(); time.sleep(.2)
+    t0=time.time(); pick(103,f("새 문서")); wait(lambda:os.path.exists(f("새 문서.txt")) and get(h).endswith("새 문서.txt"),8); print("    저장까지 %.1f초"%(time.time()-t0))
     ok("새 문서 저장 (.txt 자동, UTF-8)",rd("새 문서.txt")=="한글 저장\r\nabc".encode(),os.listdir(t))
     ok("제목에 파일 경로",get(h).endswith("새 문서.txt"),get(h))
     type_("!"); cmd(103); time.sleep(.3)

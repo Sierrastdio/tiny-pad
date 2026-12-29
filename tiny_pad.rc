@@ -20,6 +20,14 @@
     MENUITEM SEPARATOR
     MENUITEM "모두 선택(&A)\tCtrl+A", 106
   }
+  POPUP "보기(&V)"
+  {
+    MENUITEM "글꼴(&F)...", 107
+    MENUITEM SEPARATOR
+    MENUITEM "확대(&I)\tCtrl++", 108
+    MENUITEM "축소(&O)\tCtrl+-", 109
+    MENUITEM "기본 크기(&R)\tCtrl+0", 110
+  }
 }
 1 ACCELERATORS
 {
@@ -28,6 +36,13 @@
   "S", 103, VIRTKEY, CONTROL
   "S", 104, VIRTKEY, CONTROL, SHIFT
   "A", 106, VIRTKEY, CONTROL
+  0xBB, 108, VIRTKEY, CONTROL
+  0xBB, 108, VIRTKEY, CONTROL, SHIFT
+  0x6B, 108, VIRTKEY, CONTROL
+  0xBD, 109, VIRTKEY, CONTROL
+  0x6D, 109, VIRTKEY, CONTROL
+  "0", 110, VIRTKEY, CONTROL
+  0x60, 110, VIRTKEY, CONTROL
 }
 STRINGTABLE
 {
@@ -35,4 +50,5 @@ STRINGTABLE
   2 "파일을 열 수 없습니다. (64MB를 넘거나 접근할 수 없는 파일)"
   3 "텍스트 파일이 아니거나 지원하지 않는 인코딩이라 열지 않았습니다."
   4 "저장하지 못했습니다. 다른 위치에 저장해 보세요."
+  5 "줄 %u, 열 %u   |   전체 %u줄   |   글자 크기 %u"
 }

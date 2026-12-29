@@ -6,6 +6,18 @@
 #define WM_SETFOCUS      0x0007
 #define WM_CLOSE         0x0010
 #define WM_QUERYENDSESSION 0x0011
+#define WM_PAINT         0x000F
+#define WM_SETTEXT       0x000C
+#define WM_MOUSEWHEEL    0x020A
+#define EM_GETSEL        0x00B0
+#define EM_GETRECT       0x00B2
+#define EM_GETLINECOUNT  0x00BA
+#define EM_LINEINDEX     0x00BB
+#define EM_GETHANDLE     0x00BD
+#define EM_GETFIRSTVISIBLELINE 0x00CE
+#define EM_SETMARGINS    0x00D3
+#define STATUS_H         22          // 상태 표시줄 높이
+#define FONT_PX          16          // 기본 글자 크기
 #define WM_COMMAND       0x0111
 #define EM_SETSEL        0x00B1
 #define EM_GETMODIFY     0x00B8
@@ -17,7 +29,7 @@
 #define EM_SETLIMITTEXT  0x00C5
 #define IDC_ARROW        32512
 #define DEFAULT_GUI_FONT 17
-#define WS_MAIN          0x10CF0000  // WS_OVERLAPPEDWINDOW | WS_VISIBLE
+#define WS_MAIN          0x12CF0000  // WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN
 #define WS_EDIT          0x50201044  // CHILD|VISIBLE|VSCROLL|MULTILINE|AUTOVSCROLL|WANTRETURN
 
 .intel_syntax noprefix
@@ -33,6 +45,8 @@ filter:    .string16 "*.txt"
            .string16 "*.*"
            .string16 "*.*"
 emptyStr:  .short 0
+fmtNum:    .string16 "%u"
+zeroChar:  .string16 "0"
 
 .data
 .balign 8
@@ -42,6 +56,18 @@ ofn:                                    // OPENFILENAMEW (152바이트)
     .quad gTmp, PATH_CHARS, 0, 0, 0, 0  // lpstrFile(+48), nMaxFile, title, maxTitle, dir, caption
     .long 0, 0                          // Flags(+96), offsets
     .quad defExt, 0, 0, 0, 0, 0
+chf:                                    // CHOOSEFONTW (104바이트)
+    .quad 104, 0, 0, lf                 // lStructSize, hwndOwner(+8), hDC, lpLogFont
+    .long 0, 0x1010041                  // SCREENFONTS|INITTOLOGFONT|FORCEFONTEXIST|NOVERTFONTS
+    .quad 0, 0, 0, 0, 0, 0, 0, 0
+lf:                                     // LOGFONTW (92바이트)
+    .long -FONT_PX, 0, 0, 0, 400
+    .byte 0, 0, 0, 1, 0, 0, 0, 0        // DEFAULT_CHARSET
+    .string16 "Malgun Gothic"
+    .skip 92 - (. - lf)
+baseH:   .long FONT_PX                  // Ctrl+0으로 돌아갈 크기
+gDigits: .long 3                        // 줄 번호 자릿수
+gDirty:  .long 1
 
 .bss
 .balign 16
@@ -56,6 +82,18 @@ gBytes: .skip 8
 gPath: .skip PATH_CHARS*2               // 현재 파일 (비어 있으면 새 문서)
 gTmp: .skip PATH_CHARS*2                // 대화상자에서 고른 경로, 성공해야 gPath로 확정
 strBuf: .skip 512
+gBuf: .skip 512
+gFmt: .skip 256
+gOldProc: .skip 8
+hFont: .skip 8
+gState: .skip 16                        // 마지막으로 그린 상태: 첫 줄, 커서, 길이, 화면 줄 수
+gTextSize: .skip 8
+gTm: .skip 64                           // TEXTMETRICW (+0 = 줄 높이)
+gLine: .skip 4
+gCol: .skip 4
+gTotal: .skip 4
+gGutter: .skip 4
+gWheel: .skip 4
 
 .text
 .globl start
@@ -147,6 +185,8 @@ WndProc:
     je   .Lfocus
     cmp  edx, WM_DESTROY
     je   .Ldestroy
+    cmp  edx, WM_PAINT
+    je   .Lpaint
     cmp  edx, WM_COMMAND
     je   .Lcommand
     cmp  edx, WM_CLOSE
@@ -157,8 +197,18 @@ WndProc:
     leave
     ret
 
+.Lpaint:
+    call PaintMain
+    jmp  .Lzero
 .Lcommand:
-    movzx eax, r8w
+    test r9, r9                         // 컨트롤 알림: EN_CHANGE만 본다
+    jz   1f
+    shr  r8d, 16
+    cmp  r8d, 0x300
+    jne  .Lzero
+    mov  dword ptr gDirty[rip], 1
+    jmp  .Lzero
+1:  movzx eax, r8w
     cmp  eax, 101
     je   .Lnew
     cmp  eax, 102
@@ -171,6 +221,14 @@ WndProc:
     je   .Lclose
     cmp  eax, 106
     je   .Lselall
+    cmp  eax, 107
+    je   .Lfont
+    cmp  eax, 108
+    je   .Lzoomin
+    cmp  eax, 109
+    je   .Lzoomout
+    cmp  eax, 110
+    je   .Lzoomreset
     cmp  eax, 0x300                     // 편집 메뉴 ID = WM_CUT/COPY/PASTE/UNDO 메시지 번호
     jb   .Lzero
     cmp  eax, 0x304
@@ -179,6 +237,32 @@ WndProc:
     xor  r8d, r8d
     xor  r9d, r9d
     jmp  .Ltoedit
+.Lzoomin:
+    mov  ecx, 1
+    call Zoom
+    jmp  .Lzero
+.Lzoomout:
+    mov  ecx, -1
+    call Zoom
+    jmp  .Lzero
+.Lfont:
+    mov  rax, hMain[rip]
+    mov  chf[rip + 8], rax
+    lea  rcx, chf[rip]
+    call ChooseFontW
+    test eax, eax
+    jz   .Lzero
+    mov  eax, lf[rip]
+    mov  ecx, eax
+    neg  ecx
+    cmovs ecx, eax
+    mov  baseH[rip], ecx
+.Lzoomreset:
+    mov  eax, baseH[rip]
+    neg  eax
+    mov  lf[rip], eax
+    call ApplyFont
+    jmp  .Lzero
 .Lselall:
     mov  edx, EM_SETSEL
     xor  r8d, r8d
@@ -248,33 +332,35 @@ WndProc:
     call CreateWindowExW
     mov  hEdit[rip], rax
 
-    mov  ecx, DEFAULT_GUI_FONT
-    call GetStockObject
-    mov  rcx, hEdit[rip]
-    mov  edx, WM_SETFONT
-    mov  r8, rax
-    mov  r9d, 1
-    call SendMessageW
-
     mov  rcx, hEdit[rip]                // 글자 수 제한 해제
     mov  edx, EM_SETLIMITTEXT
     xor  r8d, r8d
     xor  r9d, r9d
     call SendMessageW
+
+    mov  rcx, hInst[rip]
+    mov  edx, 5
+    lea  r8, gFmt[rip]
+    mov  r9d, 128
+    call LoadStringW
+    mov  rcx, hEdit[rip]                // 스크롤·커서 이동을 알기 위해 서브클래싱
+    mov  edx, -4                        // GWLP_WNDPROC
+    lea  r8, EditProc[rip]
+    call SetWindowLongPtrW
+    mov  gOldProc[rip], rax
+    call ApplyFont
+    mov  rcx, hEdit[rip]
+    mov  edx, EM_SETMARGINS
+    mov  r8d, 3
+    mov  r9d, 0x00040004
+    call SendMessageW
+    call Sync
     jmp  .Lzero
 
 .Lsize:
-    mov  rcx, hEdit[rip]
-    test rcx, rcx
-    jz   .Lzero
-    mov  eax, r9d
-    movzx r9d, ax                       // Width
-    shr  eax, 16                        // Height
-    xor  edx, edx
-    xor  r8d, r8d
-    mov  [rsp + 32], rax
-    mov  qword ptr [rsp + 40], 1        // bRepaint
-    call MoveWindow
+    cmp  r8d, 1                         // 최소화 때는 그대로 둬서 스크롤 위치 유지
+    je   .Lzero
+    call Layout
     jmp  .Lzero
 
 .Lfocus:
@@ -633,4 +719,442 @@ LoadFile:
     mov  [rsp + 40], rsi
     call MultiByteToWideChar
     add  rsp, 56
+    ret
+
+// EDIT 원래 프로시저를 직접 호출. ecx=메시지, rdx=wParam, r8=lParam
+EdMsg:
+    sub  rsp, 56
+    mov  [rsp + 32], r8
+    mov  r9, rdx
+    mov  r8d, ecx
+    mov  rdx, hEdit[rip]
+    mov  rcx, gOldProc[rip]
+    call CallWindowProcW
+    add  rsp, 56
+    ret
+
+EditProc:
+    push rbp
+    mov  rbp, rsp
+    sub  rsp, 64
+    mov  [rbp + 24], edx
+    cmp  edx, WM_MOUSEWHEEL
+    jne  1f
+    test r8b, 8                         // MK_CONTROL
+    jz   1f
+    mov  eax, r8d
+    sar  eax, 16
+    add  eax, gWheel[rip]               // 터치패드의 작은 값은 120까지 모은다
+    cdq
+    mov  ecx, 120
+    idiv ecx
+    mov  gWheel[rip], edx
+    mov  ecx, eax
+    call Zoom
+    xor  eax, eax
+    leave
+    ret
+1:  mov  [rsp + 32], r9
+    mov  r9, r8
+    mov  r8d, edx
+    mov  rdx, rcx
+    mov  rcx, gOldProc[rip]
+    call CallWindowProcW
+    mov  [rbp - 8], rax
+    mov  ecx, [rbp + 24]
+    cmp  ecx, WM_SETTEXT
+    je   2f
+    cmp  ecx, 0x100                     // 그리기 등 내부 메시지는 건너뛰고 EM_*와 입력·스크롤만
+    jae  3f
+    cmp  ecx, 0xB0
+    jb   4f
+    cmp  ecx, 0xDF
+    ja   4f
+    jmp  3f
+2:  mov  dword ptr gDirty[rip], 1
+3:  call Sync
+4:  mov  rax, [rbp - 8]
+    leave
+    ret
+
+// rcx=텍스트, edx=글자 수 -> eax=줄바꿈(CRLF) 수, r8d=마지막 줄의 시작 위치
+// ponytail: 바뀔 때마다 처음부터 센다. 64MB 상한에서 버거우면 줄 위치 캐시 추가
+CountLines:
+    xor  eax, eax
+    xor  r8d, r8d
+    mov  r9d, 1
+1:  cmp  r9d, edx
+    jae  3f
+    cmp  word ptr [rcx + r9*2], 10
+    jne  2f
+    cmp  word ptr [rcx + r9*2 - 2], 13
+    jne  2f
+    inc  eax
+    lea  r8d, [r9 + 1]
+2:  inc  r9d
+    jmp  1b
+3:  ret
+
+// 커서·스크롤·내용이 바뀌었으면 줄 번호와 상태 표시줄 갱신
+Sync:
+    push rbp
+    mov  rbp, rsp
+    sub  rsp, 96
+    mov  [rbp - 8], rbx
+    mov  [rbp - 16], rsi
+    mov  ecx, EM_GETFIRSTVISIBLELINE
+    xor  edx, edx
+    xor  r8d, r8d
+    call EdMsg
+    mov  [rbp - 48], eax
+    mov  ecx, EM_GETSEL
+    lea  rdx, [rbp - 44]
+    xor  r8d, r8d
+    call EdMsg
+    mov  ecx, 0x000E                    // WM_GETTEXTLENGTH
+    xor  edx, edx
+    xor  r8d, r8d
+    call EdMsg
+    mov  [rbp - 40], eax
+    mov  ecx, EM_GETLINECOUNT
+    xor  edx, edx
+    xor  r8d, r8d
+    call EdMsg
+    mov  [rbp - 36], eax
+    mov  rax, [rbp - 48]
+    mov  rdx, [rbp - 40]
+    cmp  dword ptr gDirty[rip], 0
+    jne  1f
+    cmp  rax, gState[rip]
+    jne  1f
+    cmp  rdx, gState[rip + 8]
+    je   .Lsy_ret
+1:  mov  gState[rip], rax
+    mov  gState[rip + 8], rdx
+    mov  dword ptr gDirty[rip], 0
+
+    mov  ecx, EM_GETHANDLE
+    xor  edx, edx
+    xor  r8d, r8d
+    call EdMsg
+    test rax, rax
+    jz   .Lsy_ret
+    mov  rsi, rax
+    mov  rcx, rax
+    call LocalLock
+    test rax, rax
+    jz   .Lsy_ret
+    mov  rbx, rax
+    mov  rcx, rax
+    mov  edx, [rbp - 44]
+    call CountLines
+    inc  eax
+    mov  gLine[rip], eax
+    mov  eax, [rbp - 44]
+    sub  eax, r8d
+    inc  eax
+    mov  gCol[rip], eax
+    mov  rcx, rbx
+    mov  edx, [rbp - 40]
+    call CountLines
+    inc  eax
+    mov  gTotal[rip], eax
+    mov  rcx, rsi
+    call LocalUnlock
+
+    mov  eax, gTotal[rip]               // 자릿수가 바뀌면 줄 번호 칸 너비 조정
+    xor  ebx, ebx
+    mov  ecx, 10
+2:  inc  ebx
+    xor  edx, edx
+    div  ecx
+    test eax, eax
+    jnz  2b
+    cmp  ebx, 3
+    jae  3f
+    mov  ebx, 3
+3:  cmp  ebx, gDigits[rip]
+    je   4f
+    mov  gDigits[rip], ebx
+    call Layout
+4:  mov  rcx, hMain[rip]
+    xor  edx, edx
+    xor  r8d, r8d
+    call InvalidateRect
+    mov  rcx, hMain[rip]
+    call UpdateWindow
+.Lsy_ret:
+    mov  rbx, [rbp - 8]
+    mov  rsi, [rbp - 16]
+    leave
+    ret
+
+// [줄 번호 | EDIT] / [상태 표시줄] 배치
+Layout:
+    push rbp
+    mov  rbp, rsp
+    sub  rsp, 80
+    mov  rcx, hMain[rip]
+    lea  rdx, [rbp - 16]
+    call GetClientRect
+    mov  edx, gTextSize[rip]
+    imul edx, gDigits[rip]
+    add  edx, 12
+    mov  gGutter[rip], edx
+    mov  rcx, hEdit[rip]
+    xor  r8d, r8d
+    mov  r9d, [rbp - 8]
+    sub  r9d, edx
+    mov  eax, [rbp - 4]
+    sub  eax, STATUS_H
+    mov  [rsp + 32], rax
+    mov  qword ptr [rsp + 40], 1
+    call MoveWindow
+    mov  rcx, hMain[rip]
+    xor  edx, edx
+    xor  r8d, r8d
+    call InvalidateRect
+    leave
+    ret
+
+// ecx=단계(+확대, -축소)
+Zoom:
+    push rbp
+    mov  rbp, rsp
+    sub  rsp, 32
+    mov  edx, lf[rip]
+    mov  eax, edx
+    neg  eax
+    cmovs eax, edx                      // 현재 크기의 절댓값
+    lea  eax, [rax + rcx*2]
+    mov  edx, 8
+    cmp  eax, edx
+    cmovl eax, edx
+    mov  edx, 120
+    cmp  eax, edx
+    cmovg eax, edx
+    neg  eax
+    cmp  eax, lf[rip]
+    je   1f
+    mov  lf[rip], eax
+    call ApplyFont
+1:  leave
+    ret
+
+// lf로 글꼴을 만들어 적용하고 줄 높이·숫자 폭을 잰다
+ApplyFont:
+    push rbp
+    mov  rbp, rsp
+    sub  rsp, 64
+    mov  [rbp - 8], rbx
+    mov  [rbp - 16], rsi
+    lea  rcx, lf[rip]
+    call CreateFontIndirectW
+    test rax, rax
+    jz   1f
+    mov  rbx, hFont[rip]                // 이전 글꼴
+    mov  hFont[rip], rax
+    mov  rcx, hEdit[rip]
+    mov  edx, WM_SETFONT
+    mov  r8, rax
+    mov  r9d, 1
+    call SendMessageW
+    mov  rcx, rbx
+    call DeleteObject
+    mov  rcx, hMain[rip]
+    call GetDC
+    mov  rbx, rax
+    mov  rcx, rax
+    mov  rdx, hFont[rip]
+    call SelectObject
+    mov  rsi, rax
+    mov  rcx, rbx
+    lea  rdx, gTm[rip]
+    call GetTextMetricsW
+    mov  rcx, rbx
+    lea  rdx, zeroChar[rip]
+    mov  r8d, 1
+    lea  r9, gTextSize[rip]
+    call GetTextExtentPoint32W
+    mov  rcx, rbx
+    mov  rdx, rsi
+    call SelectObject
+    mov  rcx, hMain[rip]
+    mov  rdx, rbx
+    call ReleaseDC
+    call Layout
+1:  mov  rbx, [rbp - 8]
+    mov  rsi, [rbp - 16]
+    leave
+    ret
+
+// 줄 번호와 상태 표시줄 그리기. 자동 줄바꿈으로 이어진 줄에는 번호를 붙이지 않는다
+PaintMain:
+    push rbp
+    mov  rbp, rsp
+    sub  rsp, 256
+    mov  [rbp - 8], rbx
+    mov  [rbp - 16], rsi
+    mov  [rbp - 24], rdi
+    mov  [rbp - 32], r12
+    mov  [rbp - 40], r13
+    mov  rcx, hMain[rip]
+    lea  rdx, [rbp - 160]               // PAINTSTRUCT
+    call BeginPaint
+    mov  [rbp - 56], rax                // HDC
+    mov  rcx, hMain[rip]
+    lea  rdx, [rbp - 192]               // 클라이언트 영역
+    call GetClientRect
+    mov  r13d, [rbp - 180]
+    sub  r13d, STATUS_H                 // 상태 표시줄 위쪽
+    mov  rcx, [rbp - 56]
+    mov  rdx, hFont[rip]
+    call SelectObject
+    mov  rcx, [rbp - 56]
+    mov  edx, 0x808080
+    call SetTextColor
+    mov  rcx, [rbp - 56]
+    mov  edx, 0xF0F0F0
+    call SetBkColor
+    mov  rcx, [rbp - 56]
+    mov  edx, 2                         // TA_RIGHT
+    call SetTextAlign
+
+    mov  ecx, EM_GETHANDLE
+    xor  edx, edx
+    xor  r8d, r8d
+    call EdMsg
+    mov  [rbp - 64], rax
+    test rax, rax
+    jz   .Lpt_status
+    mov  rcx, rax
+    call LocalLock
+    test rax, rax
+    jz   .Lpt_status
+    mov  rbx, rax
+    mov  ecx, EM_GETRECT
+    xor  edx, edx
+    lea  r8, [rbp - 176]
+    call EdMsg
+    mov  edi, [rbp - 172]               // 첫 줄의 y
+    mov  ecx, EM_GETFIRSTVISIBLELINE
+    xor  edx, edx
+    xor  r8d, r8d
+    call EdMsg
+    mov  esi, eax
+    mov  ecx, EM_LINEINDEX
+    mov  edx, esi
+    xor  r8d, r8d
+    call EdMsg
+    mov  r12d, eax
+    mov  rcx, rbx
+    mov  edx, eax
+    call CountLines
+    cmp  r8d, r12d                      // 첫 화면 줄이 이어진 줄이면 그 번호는 이미 지나갔다
+    setne cl
+    movzx r12d, cl
+    add  r12d, eax
+
+.Lpt_row:
+    cmp  edi, r13d
+    jge  .Lpt_unlock
+    mov  dword ptr [rbp - 72], 0
+    mov  ecx, EM_LINEINDEX
+    mov  edx, esi
+    xor  r8d, r8d
+    call EdMsg
+    cmp  eax, -1
+    je   2f
+    mov  eax, eax
+    test eax, eax
+    jz   1f
+    cmp  word ptr [rbx + rax*2 - 2], 10
+    jne  2f
+1:  inc  r12d
+    lea  rcx, gBuf[rip]
+    lea  rdx, fmtNum[rip]
+    mov  r8d, r12d
+    call wsprintfW
+    mov  [rbp - 72], eax
+2:  mov  dword ptr [rbp - 176], 0
+    mov  [rbp - 172], edi
+    mov  eax, gGutter[rip]
+    mov  [rbp - 168], eax
+    lea  edx, [rax - 6]
+    mov  eax, edi
+    add  eax, gTm[rip]
+    cmp  eax, r13d
+    cmovg eax, r13d
+    mov  [rbp - 164], eax
+    mov  r8d, edi
+    call .Lpt_text
+    inc  esi
+    add  edi, gTm[rip]
+    jmp  .Lpt_row
+.Lpt_unlock:
+    mov  rcx, [rbp - 64]
+    call LocalUnlock
+
+.Lpt_status:
+    mov  ecx, DEFAULT_GUI_FONT
+    call GetStockObject
+    mov  rcx, [rbp - 56]
+    mov  rdx, rax
+    call SelectObject
+    mov  rcx, [rbp - 56]
+    mov  edx, 0x404040
+    call SetTextColor
+    mov  rcx, [rbp - 56]
+    mov  edx, 0xE4E4E4
+    call SetBkColor
+    mov  rcx, [rbp - 56]
+    xor  edx, edx
+    call SetTextAlign
+    lea  rcx, gBuf[rip]
+    lea  rdx, gFmt[rip]
+    mov  r8d, gLine[rip]
+    mov  r9d, gCol[rip]
+    mov  eax, gTotal[rip]
+    mov  [rsp + 32], rax
+    mov  r10d, lf[rip]
+    mov  eax, r10d
+    neg  eax
+    cmovs eax, r10d
+    mov  [rsp + 40], rax
+    call wsprintfW
+    mov  [rbp - 72], eax
+    mov  dword ptr [rbp - 176], 0
+    mov  [rbp - 172], r13d
+    mov  eax, [rbp - 184]
+    mov  [rbp - 168], eax
+    mov  eax, [rbp - 180]
+    mov  [rbp - 164], eax
+    mov  edx, 8
+    lea  r8d, [r13 + 5]
+    call .Lpt_text
+    mov  rcx, hMain[rip]
+    lea  rdx, [rbp - 160]
+    call EndPaint
+    mov  rbx, [rbp - 8]
+    mov  rsi, [rbp - 16]
+    mov  rdi, [rbp - 24]
+    mov  r12, [rbp - 32]
+    mov  r13, [rbp - 40]
+    leave
+    ret
+
+// edx=x, r8d=y, 사각형 [rbp-176], 글자 gBuf, 글자 수 [rbp-72]
+.Lpt_text:
+    sub  rsp, 72
+    mov  rcx, [rbp - 56]
+    mov  r9d, 6                         // ETO_OPAQUE | ETO_CLIPPED
+    lea  rax, [rbp - 176]
+    mov  [rsp + 32], rax
+    lea  rax, gBuf[rip]
+    mov  [rsp + 40], rax
+    mov  eax, [rbp - 72]
+    mov  [rsp + 48], rax
+    mov  qword ptr [rsp + 56], 0
+    call ExtTextOutW
+    add  rsp, 72
     ret
