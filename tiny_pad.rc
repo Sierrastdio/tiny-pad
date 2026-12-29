@@ -1,0 +1,38 @@
+#pragma code_page(65001)
+1 MENU
+{
+  POPUP "파일(&F)"
+  {
+    MENUITEM "새로 만들기(&N)\tCtrl+N", 101
+    MENUITEM "열기(&O)...\tCtrl+O", 102
+    MENUITEM "저장(&S)\tCtrl+S", 103
+    MENUITEM "다른 이름으로 저장(&A)...\tCtrl+Shift+S", 104
+    MENUITEM SEPARATOR
+    MENUITEM "끝내기(&X)", 105
+  }
+  POPUP "편집(&E)"
+  {
+    MENUITEM "실행 취소(&U)\tCtrl+Z", 0x304
+    MENUITEM SEPARATOR
+    MENUITEM "잘라내기(&T)\tCtrl+X", 0x300
+    MENUITEM "복사(&C)\tCtrl+C", 0x301
+    MENUITEM "붙여넣기(&P)\tCtrl+V", 0x302
+    MENUITEM SEPARATOR
+    MENUITEM "모두 선택(&A)\tCtrl+A", 106
+  }
+}
+1 ACCELERATORS
+{
+  "N", 101, VIRTKEY, CONTROL
+  "O", 102, VIRTKEY, CONTROL
+  "S", 103, VIRTKEY, CONTROL
+  "S", 104, VIRTKEY, CONTROL, SHIFT
+  "A", 106, VIRTKEY, CONTROL
+}
+STRINGTABLE
+{
+  1 "변경한 내용을 저장할까요?"
+  2 "파일을 열 수 없습니다. (64MB를 넘거나 접근할 수 없는 파일)"
+  3 "텍스트 파일이 아니거나 지원하지 않는 인코딩이라 열지 않았습니다."
+  4 "저장하지 못했습니다. 다른 위치에 저장해 보세요."
+}
