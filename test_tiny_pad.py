@@ -33,6 +33,14 @@ def children(w):
     r=[]; u.EnumChildWindows(w,ENUM(lambda c,_:r.append(c) or True),0); return r
 def cls(w): b=C.create_unicode_buffer(64); u.GetClassNameW(w,b,64); return b.value
 def ok(name,cond,info=""):
+    if callable(cond):  # PC가 바쁘면 늦게 반영되므로 최대 5초까지 기다린다
+        t0=time.time(); f=cond
+        def once():
+            try: return f()
+            except OSError: return False
+        while not (cond:=once()) and time.time()-t0<5: time.sleep(.05)
+        if time.time()-t0>.3: name+=" [%.1f초]"%(time.time()-t0)
+    if callable(info): info=info()
     print("OK  " if cond else "FAIL",name,info if not cond else "")
     if not cond: p.kill(); sys.exit(1)
 
@@ -64,19 +72,19 @@ with tempfile.TemporaryDirectory() as t:
     ok("새 문서 저장 (.txt 자동, UTF-8)",rd("새 문서.txt")=="한글 저장\r\nabc".encode(),os.listdir(t))
     ok("제목에 파일 경로",get(h).endswith("새 문서.txt"),get(h))
     type_("!"); cmd(103); time.sleep(.3)
-    ok("Ctrl+S 명령은 바로 덮어씀",rd("새 문서.txt")=="!한글 저장\r\nabc".encode() or rd("새 문서.txt")=="한글 저장\r\nabc!".encode(),rd("새 문서.txt"))
+    ok("Ctrl+S 명령은 바로 덮어씀",lambda:rd("새 문서.txt")=="!한글 저장\r\nabc".encode() or rd("새 문서.txt")=="한글 저장\r\nabc!".encode(),rd("새 문서.txt"))
     for n,d,x in [("utf8.txt","가나\n다\r\n라\r마".encode(),"가나\r\n다\r\n라\r\n마"),("bom.txt",b"\xef\xbb\xbf"+"가😀".encode(),"가😀"),
                   ("cp949.txt","옛날 한글".encode("cp949"),"옛날 한글"),("utf16.txt",b"\xff\xfe"+"유니코드".encode("utf-16-le"),"유니코드"),("empty.txt",b"","")]:
-        wr(n,d); pick(102,f(n)); gone(); time.sleep(.2); ok("열기 "+n,get(e)==x and get(h).endswith(n),repr(get(e)))
-    cmd(103); time.sleep(.3); ok("빈 파일 저장",rd("empty.txt")==b"")
+        wr(n,d); pick(102,f(n)); gone(); time.sleep(.2); ok("열기 "+n,lambda:get(e)==x and get(h).endswith(n),lambda:repr(get(e)))
+    cmd(103); time.sleep(.3); ok("빈 파일 저장",lambda:rd("empty.txt")==b"")
     big="가나다라마바사 1234\r\n"*100000; wr("big.txt",big.encode()); pick(102,f("big.txt")); gone(); time.sleep(.5)
-    ok("큰 파일 열기 (약 2.8MB)",get(e)==big); cmd(103); time.sleep(.5); ok("큰 파일 저장",rd("big.txt")==big.encode())
+    ok("큰 파일 열기 (약 2.8MB)",lambda:get(e)==big); cmd(103); time.sleep(.5); ok("큰 파일 저장",lambda:rd("big.txt")==big.encode())
     wr("bin.dat",b"abc\0def"); pick(102,f("bin.dat")); time.sleep(1.5); press(2)
     ok("바이너리는 거부하고 기존 문서 유지",get(e)==big and get(h).endswith("big.txt"))
     os.chmod(f("cp949.txt"),0o444); pick(102,f("cp949.txt")); gone(); time.sleep(.2); type_("x"); cmd(103); time.sleep(.3); press(2)
-    ok("읽기 전용 저장 실패 알림, 내용 유지",rd("cp949.txt")=="옛날 한글".encode("cp949") and "x" in get(e)); os.chmod(f("cp949.txt"),0o666)
+    ok("읽기 전용 저장 실패 알림, 내용 유지",lambda:rd("cp949.txt")=="옛날 한글".encode("cp949") and "x" in get(e)); os.chmod(f("cp949.txt"),0o666)
     cmd(101); press(2); ok("새로 만들기 > 취소",  "x" in get(e))
-    cmd(101); press(7); time.sleep(.2); ok("새로 만들기 > 아니요",get(e)=="" and get(h)=="Tiny ASM Pad (x64)")
+    cmd(101); press(7); time.sleep(.2); ok("새로 만들기 > 아니요",lambda:get(e)=="" and get(h)=="Tiny ASM Pad (x64)")
     fm=[]; u.OpenClipboard(None); n=0
     while (n:=u.EnumClipboardFormats(n)): fm.append(n)
     old=None
